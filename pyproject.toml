@@ -1,0 +1,66 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "nonebot-plugin-galguess"
+version = "0.4.0"
+description = "使用本地 VNDB/Bangumi 题库的跨平台多人猜角色游戏"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "nonebot_plugin_galguess/assets/OFL.txt"]
+requires-python = ">=3.10"
+dependencies = [
+    "nonebot2>=2.4.2,<3",
+    "nonebot-plugin-alconna>=0.62.1,<0.63",
+    "nonebot-plugin-waiter>=0.8.1,<0.9",
+    "httpx>=0.27,<1",
+    "Pillow>=10.4,<13",
+    "opencc-python-reimplemented>=0.1.7,<0.2",
+    "pydantic>=2.7,<3",
+    "zstandard>=0.23,<1",
+    "python-dotenv>=1,<2",
+]
+
+[project.urls]
+Homepage = "https://github.com/tianyisama/nonebot-plugin-galguess"
+Repository = "https://github.com/tianyisama/nonebot-plugin-galguess"
+Issues = "https://github.com/tianyisama/nonebot-plugin-galguess/issues"
+
+[project.optional-dependencies]
+onebot = ["nonebot-adapter-onebot>=2.4.6,<3"]
+qq = ["nonebot-adapter-qq>=1.7.4,<2"]
+dev = [
+    "pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.9",
+    "nonebot2[fastapi,httpx]>=2.4.2,<3", "nonebot-adapter-onebot>=2.4.6,<3",
+    "nonebot-adapter-qq>=1.7.4,<2", "nonebot-adapter-telegram==0.1.0b21",
+]
+
+[project.scripts]
+galguess-sync = "galguess_data.sync:main"
+galguess-bulk = "galguess_data.bulk:main"
+galguess-repair-names = "galguess_data.repair_names:main"
+galguess-release = "galguess_data.release:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["nonebot_plugin_galguess", "galguess_data"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/nonebot_plugin_galguess", "/galguess_data", "/tests", "/examples",
+    "/tools/enrich_wiki_names.py", "/README.md", "/LICENSE", "/THIRD_PARTY_NOTICES.md",
+    "/pyproject.toml", "/.env.example", "/.gitignore",
+]
+exclude = ["**/__pycache__/**", "**/*.pyc"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
