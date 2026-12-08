@@ -11,6 +11,7 @@ from nonebot.message import handle_event
 from test_plugin import arena as arena  # noqa: F401
 from test_plugin import event
 
+import galguess_data.resources as resources
 import nonebot_plugin_galguess as plugin
 from galguess_data.companies import CompanyCache
 from galguess_data.models import Character, Work
@@ -144,11 +145,13 @@ async def test_resume_download_verifies_hash_before_install(release, tmp_path):
     assert packed.read_bytes() == data
 
 
-async def test_corrupt_download_never_reaches_live_files(release, tmp_path):
+async def test_corrupt_download_never_reaches_live_files(release, tmp_path, monkeypatch):
     _, _, manifest, _, _ = release
     asset = manifest["assets"][0]
     cache = tmp_path / "bad-download"
     cache.mkdir()
+    messages = []
+    monkeypatch.setattr(resources.logger, "info", messages.append)
 
     def server(request):
         return httpx.Response(200, content=b"x" * asset["size"])
@@ -157,6 +160,101 @@ async def test_corrupt_download_never_reaches_live_files(release, tmp_path):
         with pytest.raises(ResourceError, match="SHA256"):
             await download_asset(client, manifest["base_url"], asset, cache)
     assert list(cache.iterdir()) == []
+    assert not any("100.0%" in line or "资源校验通过" in line for line in messages)
+
+
+class TimedStream(httpx.AsyncByteStream):
+    def __init__(self, clock, chunks):
+        self.clock = clock
+        self.chunks = chunks
+
+    async def __aiter__(self):
+        for timestamp, block in self.chunks:
+            self.clock[0] = timestamp
+            yield block
+
+
+async def test_resumed_download_reports_throttled_progress_and_only_new_transfer_speed(
+    tmp_path,
+    monkeypatch,
+):
+    data = b"x" * 4096
+    asset = {
+        "name": "galguess-core.zip",
+        "size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+    (tmp_path / "galguess-core.zip.part").write_bytes(data[:1024])
+    clock, messages = [0], []
+    monkeypatch.setattr(resources, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(resources.logger, "info", messages.append)
+
+    def serve(request):
+        assert request.headers["Range"] == "bytes=1024-"
+        return httpx.Response(
+            206,
+            headers={"Content-Range": "bytes 1024-4095/4096"},
+            stream=TimedStream(
+                clock,
+                [
+                    (1, data[1024:1536]),
+                    (2, data[1536:2048]),
+                    (4, data[2048:3072]),
+                    (6, data[3072:]),
+                ],
+            ),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(serve)) as client:
+        packed = await download_asset(client, "https://example.com", asset, tmp_path)
+    assert packed.read_bytes() == data
+    progress = [line for line in messages if "资源下载" in line]
+    assert len(progress) == 4
+    assert "25.0%" in progress[0] and "1.0 KiB / 4.0 KiB" in progress[0]
+    assert "50.0%" in progress[1] and "75.0%" in progress[2]
+    assert "[####################] 100.0%" in progress[-1]
+    assert "平均 512.0 B/s" in progress[-1]
+    assert messages[-1] == "猜角色资源校验通过：galguess-core.zip"
+
+
+async def test_download_progress_restarts_at_zero_when_server_ignores_range(tmp_path, monkeypatch):
+    data = b"x" * 4096
+    asset = {
+        "name": "galguess-core.zip",
+        "size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+    (tmp_path / "galguess-core.zip.part").write_bytes(data[:1024])
+    clock, messages = [0], []
+    monkeypatch.setattr(resources, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(resources.logger, "info", messages.append)
+
+    def serve(request):
+        assert request.headers["Range"] == "bytes=1024-"
+        return httpx.Response(200, stream=TimedStream(clock, [(2, data[:2048]), (4, data[2048:])]))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(serve)) as client:
+        packed = await download_asset(client, "https://example.com", asset, tmp_path)
+    assert packed.read_bytes() == data
+    progress = [line for line in messages if "资源下载" in line]
+    assert "0.0%" in progress[0] and "0.0 B / 4.0 KiB" in progress[0]
+    assert "100.0%" in progress[-1] and "平均 1.0 KiB/s" in progress[-1]
+
+
+async def test_cached_verified_download_does_not_show_network_progress(tmp_path, monkeypatch):
+    data = b"already downloaded"
+    path = tmp_path / "galguess-core.zip"
+    path.write_bytes(data)
+    asset = {"name": path.name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    messages = []
+    monkeypatch.setattr(resources.logger, "info", messages.append)
+
+    def serve(request):
+        raise AssertionError("完整缓存不应发起下载请求")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(serve)) as client:
+        assert await download_asset(client, "https://example.com", asset, tmp_path) == path
+    assert messages == ["猜角色复用已校验的下载缓存：galguess-core.zip"]
 
 
 def test_release_excludes_private_files_and_complete_source_library(release):

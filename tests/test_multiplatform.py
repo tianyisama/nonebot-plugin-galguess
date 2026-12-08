@@ -120,13 +120,20 @@ async def test_qq_menu_single_markdown_two_images_creator_and_material_cache(qq_
     assert sent[-1]["msg_id"] == guessed.id
     assert "# 朝武芳乃" in sent[-1]["markdown"]["content"]
     assert "> 这是一段作品简介。" in sent[-1]["markdown"]["content"]
-    assert "[查看作品详情](https://vndb.org/v1)" in sent[-1]["markdown"]["content"]
+    assert "查看作品详情" not in sent[-1]["markdown"]["content"]
+    assert "https://vndb.org/v1" not in sent[-1]["markdown"]["content"]
     end = buttons(sent[-1])
-    assert [len(row) for row in end] == [1, 2]
+    assert [len(row) for row in end] == [2, 2]
+    details = end[0][1]
+    assert details["render_data"]["label"] == "查看作品详情"
+    assert details["action"]["type"] == 0
+    assert details["action"]["data"] == "https://vndb.org/v1"
+    assert "enter" not in details["action"]
     assert [
         (x["render_data"]["label"], x["action"]["data"], x["action"]["enter"])
         for row in end
         for x in row
+        if x["action"]["type"] == 2
     ] == [
         ("再来一次", "/猜角色1", True),
         ("猜其他会社", "/猜角色", False),
@@ -163,6 +170,8 @@ async def test_qq_five_mistakes_use_each_incoming_message_and_cleanup(qq_arena):
     assert sent[-1]["msg_id"] == guesses[-1].id and sent[-1]["msg_seq"] == 2
     assert "已累计猜错 5 次" in sent[-1]["markdown"]["content"]
     assert buttons(sent[-1])[0][0]["action"]["data"] == "/猜小众角色1"
+    assert buttons(sent[-1])[0][1]["action"]["type"] == 0
+    assert buttons(sent[-1])[0][1]["action"]["data"] == "https://vndb.org/v2"
     assert buttons(sent[-1])[1][1]["action"]["data"] == "/猜角色"
     assert len([1 for method, _, _ in calls if method == "DELETE"]) == 7
     assert not qq.materials(plugin.config.galguess_data_dir, bot).pending

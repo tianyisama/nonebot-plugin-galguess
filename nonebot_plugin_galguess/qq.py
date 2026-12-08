@@ -19,17 +19,25 @@ from PIL import Image
 from galguess_data.companies import Mode, atomic_json
 
 
-def button(label: str, text: str = "/", *, enter: bool = False) -> dict:
+def button(
+    label: str,
+    text: str = "/",
+    *,
+    enter: bool = False,
+    url: str | None = None,
+) -> dict:
+    action = {
+        "type": 0 if url is not None else 2,
+        "permission": {"type": 2},
+        "data": url if url is not None else text,
+        "unsupport_tips": "请手动打开链接" if url is not None else "请手动输入指令",
+    }
+    if url is None:
+        action["enter"] = enter
     return {
         "id": uuid4().hex,
         "render_data": {"label": label, "visited_label": label, "style": 1},
-        "action": {
-            "type": 2,
-            "permission": {"type": 2},
-            "data": text,
-            "enter": enter,
-            "unsupport_tips": "请手动输入指令",
-        },
+        "action": action,
     }
 
 
@@ -37,13 +45,18 @@ def keyboard(label: str) -> dict:
     return {"content": {"rows": [{"buttons": [button(label)]}]}}
 
 
-def ending_keyboard(mode: Mode, company_number: int) -> dict:
+def ending_keyboard(mode: Mode, company_number: int, work_id: str) -> dict:
     current = "/猜角色" if mode == "normal" else "/猜小众角色"
     other = "/猜小众角色" if mode == "normal" else "/猜角色"
     return {
         "content": {
             "rows": [
-                {"buttons": [button("再来一次", f"{current}{company_number}", enter=True)]},
+                {
+                    "buttons": [
+                        button("再来一次", f"{current}{company_number}", enter=True),
+                        button("查看作品详情", url=f"https://vndb.org/{work_id}"),
+                    ]
+                },
                 {"buttons": [button("猜其他会社", current), button(other[1:], other)]},
             ]
         }

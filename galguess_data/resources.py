@@ -9,9 +9,11 @@ import sqlite3
 import zipfile
 from contextlib import closing
 from pathlib import Path, PurePosixPath
+from time import monotonic
 from uuid import uuid4
 
 import httpx
+from nonebot import logger
 from PIL import Image
 
 from .companies import CompanyCache, atomic_json
@@ -27,6 +29,38 @@ DATABASES = {"questions.sqlite3", "catalog.sqlite3"}
 
 class ResourceError(Exception):
     pass
+
+
+def format_bytes(size: float) -> str:
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if size < 1024 or unit == "GiB":
+            return f"{size:.1f} {unit}"
+        size /= 1024
+    raise AssertionError("unreachable")
+
+
+class DownloadProgress:
+    def __init__(self, name: str, total: int, offset: int):
+        self.name = name
+        self.total = total
+        self.offset = offset
+        self.started = self.last_logged = monotonic()
+
+    def report(self, written: int, *, force: bool = False, now: float | None = None) -> None:
+        now = monotonic() if now is None else now
+        if not force and now - self.last_logged < 2:
+            return
+        self.last_logged = now
+        fraction = min(1, written / self.total)
+        filled = int(fraction * 20)
+        bar = "#" * filled + "-" * (20 - filled)
+        elapsed = now - self.started
+        speed = max(0, written - self.offset) / elapsed if elapsed > 0 else 0
+        logger.info(
+            f"猜角色资源下载 {self.name} [{bar}] {fraction:5.1%} | "
+            f"{format_bytes(written)} / {format_bytes(self.total)} | "
+            f"平均 {format_bytes(speed)}/s"
+        )
 
 
 def safe_path(root: Path, relative: str) -> Path:
@@ -194,6 +228,7 @@ async def download_asset(
     target = directory / asset["name"]
     if target.is_file() and target.stat().st_size == asset["size"]:
         if await asyncio.to_thread(sha256_file, target) == asset["sha256"]:
+            logger.info(f"猜角色复用已校验的下载缓存：{asset['name']}")
             return target
     temporary = target.with_suffix(".zip.part")
     offset = temporary.stat().st_size if temporary.is_file() else 0
@@ -213,6 +248,8 @@ async def download_asset(
             offset = 0
         else:
             raise ResourceError("资源服务器返回了意外状态")
+        progress = DownloadProgress(asset["name"], asset["size"], offset)
+        progress.report(offset, force=True)
         with temporary.open("ab" if offset else "wb") as output:
             written = offset
             async for block in response.aiter_bytes():
@@ -220,12 +257,17 @@ async def download_asset(
                 if written > asset["size"]:
                     raise ResourceError("下载文件超出清单大小")
                 output.write(block)
+                if written < asset["size"]:
+                    progress.report(written)
+        finished = monotonic()
     if temporary.stat().st_size != asset["size"]:
         raise ResourceError("资源下载不完整，下次启动将继续下载")
     if await asyncio.to_thread(sha256_file, temporary) != asset["sha256"]:
         temporary.unlink(missing_ok=True)
         raise ResourceError("资源附件 SHA256 校验失败")
     temporary.replace(target)
+    progress.report(written, force=True, now=finished)
+    logger.info(f"猜角色资源校验通过：{asset['name']}")
     return target
 
 
@@ -289,15 +331,16 @@ class ResourceManager:
             self.task = asyncio.create_task(self.run())
 
     async def run(self) -> None:
+        logger.info("猜角色开始检查本地资源")
         try:
             await self.ensure()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             self.error = f"{type(exc).__name__}: {exc}"
-            from nonebot import logger
-
             logger.error(f"猜角色资源准备失败：{self.error}")
+        else:
+            logger.success("猜角色资源已就绪")
 
     async def ensure(self, *, client: httpx.AsyncClient | None = None) -> None:
         if await asyncio.to_thread(local_health, self.root):
@@ -331,12 +374,14 @@ class ResourceManager:
         )
         directory = self.root / "cache/downloads"
         directory.mkdir(parents=True, exist_ok=True)
-        for asset in manifest["assets"]:
+        needed_assets = {entry["asset"] for entry in wanted}
+        assets = [asset for asset in manifest["assets"] if asset["name"] in needed_assets]
+        for number, asset in enumerate(assets, 1):
             entries = [entry for entry in manifest["files"] if entry["asset"] == asset["name"]]
             selected = {entry["path"] for entry in wanted if entry["asset"] == asset["name"]}
-            if not selected:
-                continue
+            logger.info(f"猜角色准备资源包 ({number}/{len(assets)})：{asset['name']}")
             packed = await download_asset(client, manifest["base_url"], asset, directory)
+            logger.info(f"猜角色正在安装资源包：{asset['name']}")
             await asyncio.to_thread(install_asset, self.root, packed, entries, selected)
             packed.unlink(missing_ok=True)
         if not await asyncio.to_thread(local_health, self.root):

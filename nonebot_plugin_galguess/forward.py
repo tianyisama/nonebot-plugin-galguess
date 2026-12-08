@@ -96,12 +96,15 @@ async def reveal(
         detail = "\n".join("> " + escape(line) for line in summary.splitlines())
         text = (
             f"# {escape(question.character.name)}\n\n{outcome_text(outcome, max_guesses)}\n\n"
-            f"## 出自作品：{escape(question.work.title)}\n\n{detail}\n\n"
-            f"[查看作品详情](https://vndb.org/{question.work.id})"
+            f"## 出自作品：{escape(question.work.title)}\n\n{detail}"
         )
         await asyncio.wait_for(
             materials(data_dir, bot).send(
-                bot, event, [original], text, ending_keyboard(mode, company_number)
+                bot,
+                event,
+                [original],
+                text,
+                ending_keyboard(mode, company_number, question.work.id),
             ),
             send_timeout,
         )

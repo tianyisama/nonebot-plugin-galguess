@@ -202,6 +202,8 @@ galguess-sync --top 50 --bangumi --data-dir data/galguess
 
 常用参数：`--data-dir`（数据目录）、`--bangumi`（启用 Bangumi 中文补全，可在 `.env` 中配置 `BANGUMI_TOKEN`）、`--overrides`（自定义译名与映射 JSON，格式参考 [examples/overrides.json](examples/overrides.json)）、`--all-roles`（包含配角，默认仅主角与主要角色）、`--max-image-score`（图片分级上限，默认 `0.4`，范围 `0–2`）、`--delay`（请求间隔秒数，默认 `1.6`）。
 
+注:`galguess-sync` 会重建指定作品的角色关联,默认参数会排除配角,保留配角时需要添加 `--all-roles`
+
 ### 2. 全量离线构建：`galguess-bulk`
 
 下载 VNDB 与 Bangumi 官方全量归档并离线构建完整题库（支持自动调用 `rsync` 或 HTTPS 增量同步全部角色立绘）：
@@ -212,7 +214,7 @@ galguess-bulk --data-dir data/galguess
 
 支持 `--skip-download`（复用已下载归档）、`--skip-images`（复用已有图片）、`--metadata-only`（仅构建源目录与跨库映射）、`--rsync`（指定 `rsync` 路径）、`--overrides`、`--all-roles`、`--max-image-score`。
 
-### 3. 旧题库中文名修补：`galguess-repair-names`
+### 3. 旧题库中文名修补：`galguess-repair-names`(完整源库专用)
 
 针对早期版本自行构建的本地题库，在不改变原有角色池、作品、图片和会社分组的前提下，自动备份数据库至 `backups/names-0.3.1/` 并增量补全中文名与别名：
 
@@ -228,7 +230,7 @@ galguess-repair-names --data-dir data/galguess
 galguess-release --data-dir data/galguess --output dist/release-data --tag data-2026.12.06 --repository <owner>/<repo>
 ```
 
-### 5. 题库完整性校验
+### 5. 题库完整性校验(完整源库专用)
 
 检验 SQLite 数据库完整性、外键关联及全部角色图片的解码与尺寸一致性：
 
