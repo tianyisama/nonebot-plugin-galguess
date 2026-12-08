@@ -43,9 +43,11 @@ galguess-repair-names = "galguess_data.repair_names:main"
 galguess-release = "galguess_data.release:main"
 
 [tool.hatch.build.targets.wheel]
+core-metadata-version = "2.4"
 packages = ["nonebot_plugin_galguess", "galguess_data"]
 
 [tool.hatch.build.targets.sdist]
+core-metadata-version = "2.4"
 include = [
     "/nonebot_plugin_galguess", "/galguess_data", "/tests", "/examples",
     "/tools/enrich_wiki_names.py", "/README.md", "/LICENSE", "/THIRD_PARTY_NOTICES.md",
