@@ -6,10 +6,9 @@ from nonebot.exception import ActionFailed, NetworkError
 from nonebot_plugin_alconna import UniMessage
 from nonebot_plugin_alconna.uniseg import CustomNode, Reference, SerializeFailed
 
-from galguess_data.models import Question
-from galguess_data.text import plain_summary
-
 from .context import is_qq_official
+from .galguess_data.models import Question
+from .galguess_data.text import plain_summary
 from .game import Outcome
 
 
@@ -85,7 +84,6 @@ async def reveal(
     send_timeout: float,
     mode="normal",
     company_number: int = 1,
-    data_dir=None,
 ) -> None:
     if is_qq_official(bot, event):
         from .qq import ending_keyboard, escape, materials
@@ -99,7 +97,7 @@ async def reveal(
             f"## 出自作品：{escape(question.work.title)}\n\n{detail}"
         )
         await asyncio.wait_for(
-            materials(data_dir, bot).send(
+            materials(bot).send(
                 bot,
                 event,
                 [original],

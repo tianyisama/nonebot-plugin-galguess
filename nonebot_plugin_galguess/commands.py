@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from galguess_data.companies import Mode
+from .galguess_data.companies import Mode
 
 
 @dataclass(frozen=True)

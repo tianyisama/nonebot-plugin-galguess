@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from PIL import Image, ImageDraw, ImageFont
 
-from galguess_data.companies import Company, CompanyIndex, Mode, atomic_json
+from .galguess_data.companies import Company, CompanyIndex, Mode, atomic_json
 
 RENDER_VERSION = 2
 _render_lock = Lock()

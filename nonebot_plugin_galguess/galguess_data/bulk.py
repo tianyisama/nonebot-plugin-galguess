@@ -7,7 +7,6 @@ from contextlib import closing
 from pathlib import Path
 
 import httpx
-from dotenv import load_dotenv
 
 from .api_cache import apply_api_cache
 from .catalog import import_catalog
@@ -96,7 +95,6 @@ async def sync_images(root: Path, catalog: Path, executable: str | None) -> None
 
 
 async def run(args: argparse.Namespace) -> None:
-    load_dotenv(".env")
     root = args.data_dir.resolve()
     if args.skip_download:
         release = root / "sources/vndb-release.json"

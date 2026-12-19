@@ -18,8 +18,8 @@ from nonebot.message import handle_event
 from test_plugin import Messages, begin, event
 from test_plugin import arena as arena  # noqa: F401
 
-import nonebot_plugin_galguess as plugin
 from nonebot_plugin_galguess import qq
+from nonebot_plugin_galguess import runtime as plugin
 
 _ids = count(1)
 
@@ -174,7 +174,7 @@ async def test_qq_five_mistakes_use_each_incoming_message_and_cleanup(qq_arena):
     assert buttons(sent[-1])[0][1]["action"]["data"] == "https://vndb.org/v2"
     assert buttons(sent[-1])[1][1]["action"]["data"] == "/猜角色"
     assert len([1 for method, _, _ in calls if method == "DELETE"]) == 7
-    assert not qq.materials(plugin.config.galguess_data_dir, bot).pending
+    assert not qq.materials(bot).pending
 
 
 async def test_qq_c2c_timeout_and_separate_private_users(qq_arena, monkeypatch):
@@ -238,15 +238,39 @@ async def test_qq_put_is_separate_unauthenticated_binary_request(monkeypatch):
     assert "Authorization" not in seen[0].headers and "Cookie" not in seen[0].headers
 
 
-async def test_menu_cache_survives_restart(qq_arena):
+async def test_menu_cache_survives_restart(qq_arena, storage_dirs):
     bot, sent, calls = qq_arena
-    image = (plugin.config.galguess_data_dir / "menu-first.png").read_bytes()
-    root = plugin.config.galguess_data_dir
-    first = qq.Materials(root, bot.self_id)
+    root, cache_dir = storage_dirs
+    image = (root / "menu-first.png").read_bytes()
+    first = qq.materials(bot)
+    assert first.path.parent == cache_dir / "qq-materials"
     await first.send(bot, qq_event("start"), [image], "", qq.keyboard("选择会社id"), menu=True)
     count_before = len(calls)
-    restored = qq.Materials(root, bot.self_id)
+    restored = qq.Materials(root, cache_dir, bot.self_id)
     await restored.send(bot, qq_event("start"), [image], "", qq.keyboard("选择会社id"), menu=True)
     assert len(calls) == count_before + 1
     assert len(sent) == 2
-    assert not json.loads(restored.path.read_text("utf-8"))["cleanup"]
+    assert json.loads(restored.path.read_text("utf-8"))["menus"]
+    assert not restored.cleanup_path.exists()
+
+
+async def test_pending_qq_cleanup_survives_cache_loss(qq_arena, storage_dirs, monkeypatch):
+    bot, _, calls = qq_arena
+    root, _ = storage_dirs
+    image = (root / "menu-first.png").read_bytes()
+    store = qq.materials(bot)
+    original_api = qq.api
+
+    async def fail_delete(bot, method, path, payload=None):
+        if method == "DELETE":
+            raise TimeoutError
+        return await original_api(bot, method, path, payload)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(qq, "api", fail_delete)
+        await store.send(bot, qq_event("start"), [image], "", qq.keyboard("填角色"))
+    assert store.cleanup_path.is_relative_to(root) and store.cleanup_path.is_file()
+    restored = qq.Materials(root, root.parent / "new-cache", bot.self_id)
+    await restored.clean(bot)
+    assert calls[-1][:2] == ("DELETE", "/v2/media-images/1/delete")
+    assert not restored.pending and not restored.cleanup_path.exists()

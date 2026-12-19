@@ -4,7 +4,7 @@ from threading import Barrier
 
 from PIL import Image
 
-from galguess_data.companies import Company, CompanyIndex
+from nonebot_plugin_galguess.galguess_data.companies import Company, CompanyIndex
 from nonebot_plugin_galguess.menu import ensure_menu_images, split_companies
 
 

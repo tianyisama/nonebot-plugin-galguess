@@ -26,7 +26,7 @@ async def download_file(url: str, path: Path, expected_sha256: str | None = None
     async with httpx.AsyncClient(
         follow_redirects=True,
         timeout=httpx.Timeout(60, connect=20),
-        headers={"User-Agent": "nonebot-plugin-galguess/0.2.0", "Accept-Encoding": "identity"},
+        headers={"User-Agent": "nonebot-plugin-galguess/0.5.0", "Accept-Encoding": "identity"},
     ) as client:
         for attempt in range(6):
             offset = temporary.stat().st_size if temporary.exists() else 0

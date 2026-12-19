@@ -1,12 +1,9 @@
-from pathlib import Path
-
 from pydantic import BaseModel, Field
 
-from galguess_data.resources import MANIFEST_URL
+from .galguess_data.resources import MANIFEST_URL
 
 
 class Config(BaseModel):
-    galguess_data_dir: Path = Path("data/galguess")
     galguess_resource_manifest_url: str = MANIFEST_URL
     galguess_timeout: float = Field(default=60, gt=0, le=600)
     galguess_selection_timeout: float = Field(default=30, gt=0, le=600)

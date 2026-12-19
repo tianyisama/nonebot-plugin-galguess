@@ -11,12 +11,12 @@ from nonebot.message import handle_event
 from test_plugin import arena as arena  # noqa: F401
 from test_plugin import event
 
-import galguess_data.resources as resources
-import nonebot_plugin_galguess as plugin
-from galguess_data.companies import CompanyCache
-from galguess_data.models import Character, Work
-from galguess_data.release import build_release
-from galguess_data.resources import (
+import nonebot_plugin_galguess.galguess_data.resources as resources
+from nonebot_plugin_galguess import runtime as plugin
+from nonebot_plugin_galguess.galguess_data.companies import CompanyCache
+from nonebot_plugin_galguess.galguess_data.models import Character, Work
+from nonebot_plugin_galguess.galguess_data.release import build_release
+from nonebot_plugin_galguess.galguess_data.resources import (
     ResourceError,
     ResourceManager,
     download_asset,
@@ -24,12 +24,12 @@ from galguess_data.resources import (
     local_health,
     validate_manifest,
 )
-from galguess_data.store import Store
+from nonebot_plugin_galguess.galguess_data.store import Store
 
 
 @pytest.fixture
-def release(arena, tmp_path):
-    root = plugin.config.galguess_data_dir
+def release(arena, tmp_path, storage_dirs):
+    root, _ = storage_dirs
     output = tmp_path / "release"
     manifest = build_release(root, output, tag="data-test", repository="test/repo", shard_bytes=100)
     requests = []
@@ -59,26 +59,50 @@ def release(arena, tmp_path):
 async def test_fresh_release_install_is_local_complete_and_pinned(release, tmp_path):
     root, _, manifest, requests, transport = release
     target = tmp_path / "fresh"
+    cache_dir = tmp_path / "resource-cache"
     async with httpx.AsyncClient(transport=transport) as client:
-        manager = ResourceManager(target)
+        manager = ResourceManager(target, cache_dir)
         await manager.ensure(client=client)
-        assert manager.ready and local_health(target)
+        assert manager.ready and local_health(target, cache_dir)
         assert len(requests) == len(manifest["assets"]) + 1
-        original, copied = CompanyCache(root).get(), CompanyCache(target).get()
+        original = CompanyCache(root, tmp_path / "reference-cache").get()
+        copied = CompanyCache(target, cache_dir).get()
         assert copied.normal == original.normal and copied.niche == original.niche
         requests.clear()
-        await ResourceManager(target, "https://example.com/newer-version.json").ensure(
+        await ResourceManager(target, cache_dir, "https://example.com/newer-version.json").ensure(
             client=client
         )
         assert not requests
     assert (
         json.loads((target / "runtime-release.json").read_text("utf-8"))["version"] == "data-test"
     )
-    assert not list((target / "cache/downloads").glob("*.zip"))
+    assert not (target / "cache").exists()
+    assert (cache_dir / "companies/companies.json").is_file()
+    assert (cache_dir / "resource-check.json").is_file()
+    assert (cache_dir / "downloads").is_dir()
+    assert not list((cache_dir / "downloads").glob("*.zip"))
     assert not (target / ".env").exists()
 
 
-async def test_complete_existing_bank_does_not_contact_release_or_replace_aliases(release):
+async def test_empty_cache_rebuilds_offline_from_installed_data(release, tmp_path):
+    _, _, _, requests, transport = release
+    data = tmp_path / "installed"
+    new_cache = tmp_path / "empty-cache"
+    async with httpx.AsyncClient(transport=transport) as client:
+        await ResourceManager(data, tmp_path / "old-cache").ensure(client=client)
+        pinned = (data / "runtime-release.json").read_bytes()
+        requests.clear()
+        manager = ResourceManager(data, new_cache)
+        await manager.ensure(client=client)
+    assert manager.ready and not requests
+    assert (new_cache / "companies/companies.json").is_file()
+    assert (new_cache / "resource-check.json").is_file()
+    assert (data / "runtime-release.json").read_bytes() == pinned
+
+
+async def test_complete_existing_bank_does_not_contact_release_or_replace_aliases(
+    release, storage_dirs
+):
     root, _, _, requests, transport = release
     store = Store(root)
     store.save_work(
@@ -89,7 +113,7 @@ async def test_complete_existing_bank_does_not_contact_release_or_replace_aliase
     )
     original = (root / "questions.sqlite3").read_bytes()
     async with httpx.AsyncClient(transport=transport) as client:
-        manager = ResourceManager(root)
+        manager = ResourceManager(root, storage_dirs[1])
         await manager.ensure(client=client)
     assert manager.ready and not requests
     assert (root / "questions.sqlite3").read_bytes() == original
@@ -99,8 +123,9 @@ async def test_complete_existing_bank_does_not_contact_release_or_replace_aliase
 async def test_corrupt_image_repairs_only_its_shard_preserving_mutable_database(release, tmp_path):
     _, _, manifest, requests, transport = release
     target = tmp_path / "repair"
+    cache_dir = tmp_path / "resource-cache"
     async with httpx.AsyncClient(transport=transport) as client:
-        await ResourceManager(target).ensure(client=client)
+        await ResourceManager(target, cache_dir).ensure(client=client)
         store = Store(target)
         store.save_work(
             Work("v999", "本地增加作品", "本地简介"),
@@ -112,7 +137,7 @@ async def test_corrupt_image_repairs_only_its_shard_preserving_mutable_database(
         original = image.read_bytes()
         image.write_bytes(b"damaged image")
         requests.clear()
-        manager = ResourceManager(target)
+        manager = ResourceManager(target, cache_dir)
         await manager.ensure(client=client)
         assert manager.ready and image.read_bytes() == original
         assert [r.url.path.rsplit("/", 1)[-1] for r in requests] == [manifest["assets"][1]["name"]]
@@ -123,13 +148,14 @@ async def test_corrupt_image_repairs_only_its_shard_preserving_mutable_database(
 async def test_corrupt_database_is_backed_up_before_repair(release, tmp_path):
     _, _, _, _, transport = release
     target = tmp_path / "db-repair"
+    cache_dir = tmp_path / "resource-cache"
     async with httpx.AsyncClient(transport=transport) as client:
-        await ResourceManager(target).ensure(client=client)
+        await ResourceManager(target, cache_dir).ensure(client=client)
         (target / "questions.sqlite3").write_bytes(b"broken sqlite")
-        await ResourceManager(target).ensure(client=client)
+        await ResourceManager(target, cache_dir).ensure(client=client)
     backups = list((target / "backups/resource-repair").rglob("questions.sqlite3"))
     assert len(backups) == 1 and backups[0].read_bytes() == b"broken sqlite"
-    assert local_health(target)
+    assert local_health(target, cache_dir)
 
 
 async def test_resume_download_verifies_hash_before_install(release, tmp_path):
@@ -308,7 +334,9 @@ def test_archive_paths_are_checked_before_any_extraction(tmp_path):
     assert not (tmp_path / "outside").exists()
 
 
-async def test_startup_check_runs_in_background_and_blocks_only_this_plugin(arena, monkeypatch):
+async def test_startup_check_runs_in_background_and_blocks_only_this_plugin(
+    arena, monkeypatch, storage_dirs
+):
     bot, sent, _ = arena
     release = asyncio.Event()
 
@@ -320,6 +348,7 @@ async def test_startup_check_runs_in_background_and_blocks_only_this_plugin(aren
     monkeypatch.setattr(plugin, "_resources", None)
     await asyncio.wait_for(plugin.prepare_resources(), 0.1)
     assert plugin._resources.task and not plugin._resources.task.done()
+    assert (plugin._resources.root, plugin._resources.cache_dir) == storage_dirs
     await handle_event(bot, event("/猜角色1"))
     assert "后台检查或下载" in str(sent[-1][1]) and not plugin._active_sessions
     release.set()

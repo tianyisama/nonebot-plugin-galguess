@@ -7,10 +7,10 @@ from contextlib import closing
 import pytest
 from PIL import Image
 
-from galguess_data.catalog import copy_value, load_bangumi, wiki_names
-from galguess_data.download import download_file
-from galguess_data.merge import build_bank, merge_catalog
-from galguess_data.store import Store
+from nonebot_plugin_galguess.galguess_data.catalog import copy_value, load_bangumi, wiki_names
+from nonebot_plugin_galguess.galguess_data.download import download_file
+from nonebot_plugin_galguess.galguess_data.merge import build_bank, merge_catalog
+from nonebot_plugin_galguess.galguess_data.store import Store
 
 
 def test_copy_format_keeps_unicode_and_literal_escapes():

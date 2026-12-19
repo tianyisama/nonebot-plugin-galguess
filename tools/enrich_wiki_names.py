@@ -10,6 +10,7 @@ from collections import defaultdict
 from contextlib import closing
 from html.parser import HTMLParser
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -17,9 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import httpx
 from opencc import OpenCC
 
-from galguess_data.catalog import copy_value
-from galguess_data.companies import CompanyCache, atomic_json
-from galguess_data.text import normalize_name
+from nonebot_plugin_galguess.galguess_data.catalog import copy_value
+from nonebot_plugin_galguess.galguess_data.companies import CompanyCache, atomic_json
+from nonebot_plugin_galguess.galguess_data.text import normalize_name
 
 SIMPLIFY = OpenCC("t2s")
 
@@ -73,7 +74,8 @@ def bilingual_pairs(html):
 
 
 async def build(root: Path, output: Path):
-    index = CompanyCache(root).get()
+    with TemporaryDirectory(prefix="galguess-wiki-") as temp:
+        index = CompanyCache(root, Path(temp)).get()
     active = set().union(*(set(c.work_ids) for c in (*index.normal, *index.niche)))
     with closing(sqlite3.connect(root / "catalog.sqlite3")) as db:
         wanted = {
@@ -199,5 +201,8 @@ async def build(root: Path, output: Path):
 if __name__ == "__main__":
     project = Path(__file__).resolve().parents[1]
     asyncio.run(
-        build(project / "data/galguess", project / "galguess_data/resources/character_names.json")
+        build(
+            project / "data/galguess",
+            project / "nonebot_plugin_galguess/galguess_data/resources/character_names.json",
+        )
     )

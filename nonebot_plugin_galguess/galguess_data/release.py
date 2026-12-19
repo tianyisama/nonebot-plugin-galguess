@@ -7,6 +7,7 @@ import zipfile
 from contextlib import closing
 from dataclasses import asdict
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from .companies import CompanyCache, _tsv, atomic_json
 from .download import sha256_file
@@ -21,7 +22,7 @@ def select_ids(db: sqlite3.Connection, table: str, ids) -> None:
     db.executemany(f"INSERT INTO {table} VALUES (?)", ((value,) for value in ids))
 
 
-def export_databases(root: Path, target: Path, index) -> list[Path]:
+def export_databases(root: Path, target: Path, index, company_cache: Path) -> list[Path]:
     target.mkdir(parents=True, exist_ok=True)
     companies = (*index.normal, *index.niche)
     works = sorted({wid for company in companies for wid in company.work_ids})
@@ -73,7 +74,7 @@ def export_databases(root: Path, target: Path, index) -> list[Path]:
                         f"CREATE TABLE {table} AS SELECT * FROM src.{table} WHERE {predicate}"
                     )
                 else:
-                    source = root / "cache/companies/source"
+                    source = company_cache / "source"
                     original = table.removeprefix("vndb_")
                     columns = (source / (original + ".header")).read_text().strip().split("\t")
                     fields = ",".join(f'"{column}" TEXT' for column in columns)
@@ -114,10 +115,13 @@ def build_release(
     root, output = root.resolve(), output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     staging = output / "runtime"
-    index = CompanyCache(root).get()
-    images = export_databases(root, staging, index)
-    # 验证精简后的目录仍产生完全相同的会社编号、角色池与评分门槛。
-    rebuilt = CompanyCache(staging).get()
+    # 离线导出不加载机器人，构建时解包的源表也不应留在发布目录。
+    with TemporaryDirectory(prefix="galguess-export-") as temp:
+        cache = CompanyCache(root, Path(temp) / "source")
+        index = cache.get()
+        images = export_databases(root, staging, index, cache.directory)
+        # 验证精简后的目录仍产生完全相同的会社编号、角色池与评分门槛。
+        rebuilt = CompanyCache(staging, Path(temp) / "runtime").get()
     if index.normal != rebuilt.normal or index.niche != rebuilt.niche:
         raise ValueError("精简后的会社与原题库不一致，停止发布")
     licenses = staging / "licenses"
@@ -135,7 +139,8 @@ def build_release(
     (licenses / "SOURCES.txt").write_text(
         "VNDB database: https://vndb.org/d14 (ODbL / DbCL)\n"
         "Bangumi Archive: https://github.com/bangumi/Archive\n"
-        "Chinese name facts and source links: galguess_data/resources/character_names.json\n"
+        "Chinese name facts and source links: "
+        "nonebot_plugin_galguess/galguess_data/resources/character_names.json\n"
         "Character images belong to their respective creators and publishers.\n"
         "This bundle contains only the selected companies' runtime data.\n",
         encoding="utf-8",

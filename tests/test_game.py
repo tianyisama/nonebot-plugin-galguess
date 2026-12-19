@@ -5,8 +5,8 @@ from random import Random
 import pytest
 from PIL import Image, ImageChops
 
-from galguess_data.models import Character, Question, Work
-from galguess_data.text import normalize_name, parse_guess
+from nonebot_plugin_galguess.galguess_data.models import Character, Question, Work
+from nonebot_plugin_galguess.galguess_data.text import normalize_name, parse_guess
 from nonebot_plugin_galguess.game import Guess, play_round
 from nonebot_plugin_galguess.images import blurred, random_crop
 

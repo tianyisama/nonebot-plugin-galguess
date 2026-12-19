@@ -106,11 +106,8 @@ def database_healthy(root: Path, name: str) -> bool:
                 db.execute("SELECT id,type,lang,name,latin,alias FROM vndb_producers LIMIT 1")
                 db.execute("SELECT id,pid,developer FROM vndb_releases_producers LIMIT 1")
                 return bool(db.execute("SELECT 1 FROM vndb_producers LIMIT 1").fetchone())
-            # 兼容早期完整本地库：会社关系位于已经解包的源文件或原始归档中。
-            return (
-                (root / "cache/companies/source/producers").is_file()
-                and (root / "cache/companies/source/releases_producers").is_file()
-            ) or any((root / "sources").glob("vndb-db-*.tar.zst"))
+            # 早期目录库的会社关系来自归档。缓存缺失不代表数据库损坏。
+            return bool(db.execute("SELECT 1 FROM vndb_vn LIMIT 1").fetchone())
     except (OSError, sqlite3.Error):
         return False
 
@@ -124,11 +121,11 @@ def image_healthy(path: Path) -> bool:
         return False
 
 
-def local_health(root: Path) -> bool:
+def local_health(root: Path, cache_dir: Path) -> bool:
     if not all(database_healthy(root, name) for name in DATABASES):
         return False
     try:
-        index = CompanyCache(root).get()
+        index = CompanyCache(root, cache_dir).get()
         work_ids = {wid for c in (*index.normal, *index.niche) for wid in c.work_ids}
         if not work_ids:
             return False
@@ -148,7 +145,7 @@ def local_health(root: Path) -> bool:
                     "(SELECT character_id FROM appearances WHERE work_id IN wanted)"
                 )
             ]
-        cache_path = root / "cache/resource-check.json"
+        cache_path = cache_dir / "resource-check.json"
         try:
             checked = json.loads(cache_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -319,8 +316,9 @@ def install_asset(root: Path, path: Path, entries: list[dict], wanted: set[str])
 
 
 class ResourceManager:
-    def __init__(self, root: Path, manifest_url: str = MANIFEST_URL):
+    def __init__(self, root: Path, cache_dir: Path, manifest_url: str = MANIFEST_URL):
         self.root = root.resolve()
+        self.cache_dir = cache_dir.resolve()
         self.manifest_url = manifest_url
         self.ready = False
         self.error: str | None = None
@@ -331,7 +329,7 @@ class ResourceManager:
             self.task = asyncio.create_task(self.run())
 
     async def run(self) -> None:
-        logger.info("猜角色开始检查本地资源")
+        logger.info(f"猜角色开始检查本地资源，数据目录 {self.root}，缓存目录 {self.cache_dir}")
         try:
             await self.ensure()
         except asyncio.CancelledError:
@@ -343,7 +341,7 @@ class ResourceManager:
             logger.success("猜角色资源已就绪")
 
     async def ensure(self, *, client: httpx.AsyncClient | None = None) -> None:
-        if await asyncio.to_thread(local_health, self.root):
+        if await asyncio.to_thread(local_health, self.root, self.cache_dir):
             self.ready = True
             return
         self.root.mkdir(parents=True, exist_ok=True)
@@ -351,7 +349,7 @@ class ResourceManager:
             async with httpx.AsyncClient(
                 follow_redirects=True,
                 timeout=60,
-                headers={"User-Agent": "nonebot-plugin-galguess/0.4"},
+                headers={"User-Agent": "nonebot-plugin-galguess/0.5.0"},
             ) as owned:
                 await self.ensure(client=owned)
             return
@@ -372,7 +370,7 @@ class ResourceManager:
                 entry for entry in manifest["files"] if needs_repair(self.root, entry, healthy_db)
             ]
         )
-        directory = self.root / "cache/downloads"
+        directory = self.cache_dir / "downloads"
         directory.mkdir(parents=True, exist_ok=True)
         needed_assets = {entry["asset"] for entry in wanted}
         assets = [asset for asset in manifest["assets"] if asset["name"] in needed_assets]
@@ -384,6 +382,6 @@ class ResourceManager:
             logger.info(f"猜角色正在安装资源包：{asset['name']}")
             await asyncio.to_thread(install_asset, self.root, packed, entries, selected)
             packed.unlink(missing_ok=True)
-        if not await asyncio.to_thread(local_health, self.root):
+        if not await asyncio.to_thread(local_health, self.root, self.cache_dir):
             raise ResourceError("现有题库仍缺少可用资源，请查看本地数据与 Release 的版本是否对应")
         self.ready, self.error = True, None

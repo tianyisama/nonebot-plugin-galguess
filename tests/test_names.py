@@ -5,12 +5,12 @@ from contextlib import closing
 
 import pytest
 
-from galguess_data.api_cache import apply_api_cache
-from galguess_data.catalog import wiki_names
-from galguess_data.models import Character, Work
-from galguess_data.names import api_character_names, merge_character_names
-from galguess_data.repair_names import repair
-from galguess_data.store import Store
+from nonebot_plugin_galguess.galguess_data.api_cache import apply_api_cache
+from nonebot_plugin_galguess.galguess_data.catalog import wiki_names
+from nonebot_plugin_galguess.galguess_data.models import Character, Work
+from nonebot_plugin_galguess.galguess_data.names import api_character_names, merge_character_names
+from nonebot_plugin_galguess.galguess_data.repair_names import repair
+from nonebot_plugin_galguess.galguess_data.store import Store
 from nonebot_plugin_galguess.game import Guess, play_round
 
 
@@ -45,7 +45,7 @@ def test_localization_does_not_trust_an_id_with_unrelated_original_name():
 
 def test_verified_chinese_form_is_preferred_over_japanese_kanji(monkeypatch):
     monkeypatch.setattr(
-        "galguess_data.names.localizations",
+        "nonebot_plugin_galguess.galguess_data.names.localizations",
         lambda: {
             "c2": {
                 "name": "樱咲",
@@ -61,7 +61,7 @@ def test_verified_chinese_form_is_preferred_over_japanese_kanji(monkeypatch):
 
 def test_existing_custom_chinese_name_is_preserved_with_verified_aliases(monkeypatch):
     monkeypatch.setattr(
-        "galguess_data.names.localizations",
+        "nonebot_plugin_galguess.galguess_data.names.localizations",
         lambda: {
             "c2": {
                 "name": "樱咲",

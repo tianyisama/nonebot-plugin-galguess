@@ -7,10 +7,10 @@ import httpx
 import pytest
 from PIL import Image
 
-from galguess_data import sync
-from galguess_data.models import Character, Work
-from galguess_data.store import Store
-from galguess_data.sync import Api, collect_works, sync_work
+from nonebot_plugin_galguess.galguess_data import sync
+from nonebot_plugin_galguess.galguess_data.models import Character, Work
+from nonebot_plugin_galguess.galguess_data.store import Store
+from nonebot_plugin_galguess.galguess_data.sync import Api, collect_works, sync_work
 
 
 def png_bytes():
@@ -166,23 +166,38 @@ async def test_vndb_throttle_is_retried(monkeypatch):
     async def sleep(delay):
         sleeps.append(delay)
 
-    monkeypatch.setattr("galguess_data.sync.asyncio.sleep", sleep)
+    monkeypatch.setattr("nonebot_plugin_galguess.galguess_data.sync.asyncio.sleep", sleep)
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         await Api(client, 0).query("vn", {})
     assert attempts == 2
     assert 3 in sleeps
 
 
-async def test_sync_reads_dotenv_from_running_directory(tmp_path, monkeypatch):
+@pytest.mark.parametrize("env_token", [None, "environment-token"])
+async def test_sync_passes_only_bangumi_auth_from_settings(tmp_path, monkeypatch, env_token):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("BANGUMI_TOKEN", raising=False)
     (tmp_path / ".env").write_text("BANGUMI_TOKEN=local-test-token\n", encoding="utf-8")
+    if env_token:
+        monkeypatch.setenv("BANGUMI_TOKEN", env_token)
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json={})
 
     async def collect(api, ids, top):
-        saw_expected = os.environ.get("BANGUMI_TOKEN") == "local-test-token"
-        assert saw_expected
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+            api.client = client
+            await api.bangumi("subjects/42")
+            await api.query("vn", {})
         return []
 
     monkeypatch.setattr(sync, "collect_works", collect)
-    args = SimpleNamespace(data_dir=tmp_path / "bank", overrides=None, delay=0, vn=None, top=20)
+    args = SimpleNamespace(
+        data_dir=tmp_path / "bank", overrides=None, delay=0, vn=None, top=20, bangumi=True
+    )
     assert await sync.run(args) == 1
+    assert requests[0].headers["Authorization"] == f"Bearer {env_token or 'local-test-token'}"
+    assert "Authorization" not in requests[1].headers
+    assert os.environ.get("BANGUMI_TOKEN") == env_token

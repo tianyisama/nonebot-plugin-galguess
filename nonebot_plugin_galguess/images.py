@@ -3,8 +3,8 @@ from random import Random
 
 from PIL import Image, ImageFilter, ImageOps
 
-from galguess_data.models import Question
-from galguess_data.store import EmptyBank, Store
+from .galguess_data.models import Question
+from .galguess_data.store import EmptyBank, Store
 
 
 def decode(raw: bytes) -> Image.Image:

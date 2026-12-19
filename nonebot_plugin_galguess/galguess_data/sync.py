@@ -2,7 +2,6 @@ import argparse
 import asyncio
 import hashlib
 import json
-import os
 import re
 import sqlite3
 import sys
@@ -13,8 +12,9 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from dotenv import load_dotenv
+from nonebot.config import BaseSettings
 from PIL import Image
+from pydantic import SecretStr
 
 from .models import Character, Work
 from .names import api_character_names
@@ -23,15 +23,27 @@ from .text import normalize_name, plain_summary
 
 VN_FIELDS = "title,alttitle,titles{lang,title,main},description,extlinks{url,name,id}"
 CHAR_FIELDS = "name,original,aliases,image{id,url,sexual,violence},vns{id,role,spoiler}"
-USER_AGENT = "nonebot-plugin-galguess/0.2.0 (local VNDB question bank)"
+USER_AGENT = "nonebot-plugin-galguess/0.5.0 (local VNDB question bank)"
+
+
+class SyncSettings(BaseSettings, extra="ignore"):
+    bangumi_token: SecretStr | None = None
 
 
 class Api:
-    def __init__(self, client: httpx.AsyncClient, delay: float, cache_dir: Path | None = None):
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        delay: float,
+        cache_dir: Path | None = None,
+        *,
+        bangumi_token: SecretStr | None = None,
+    ):
         self.client = client
         self.delay = delay
         self.next_request = 0.0
         self.cache_dir = cache_dir
+        self.bangumi_token = bangumi_token
 
     async def request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
         for attempt in range(4):
@@ -66,8 +78,8 @@ class Api:
             if cache.is_file() and time.time() - cache.stat().st_mtime < 86400:
                 return json.loads(cache.read_text(encoding="utf-8"))
         headers = {}
-        if token := os.environ.get("BANGUMI_TOKEN"):
-            headers["Authorization"] = f"Bearer {token}"
+        if self.bangumi_token:
+            headers["Authorization"] = f"Bearer {self.bangumi_token.get_secret_value()}"
         response = await self.request("GET", f"https://api.bgm.tv/v0/{endpoint}", headers=headers)
         data = response.json()
         if cache:
@@ -275,7 +287,7 @@ async def collect_works(api: Api, vn_ids: list[str] | None, top: int) -> list[di
 
 
 async def run(args: argparse.Namespace) -> int:
-    load_dotenv(".env")
+    token = SyncSettings().bangumi_token if args.bangumi else None
     store = Store(args.data_dir)
     store.initialize()
     overrides = json.loads(args.overrides.read_text(encoding="utf-8-sig")) if args.overrides else {}
@@ -284,7 +296,7 @@ async def run(args: argparse.Namespace) -> int:
         follow_redirects=True,
         headers={"User-Agent": USER_AGENT},
     ) as client:
-        api = Api(client, args.delay, store.root / "sources/bangumi-api")
+        api = Api(client, args.delay, store.root / "sources/bangumi-api", bangumi_token=token)
         works = await collect_works(api, args.vn, args.top or 20)
         total, failures = 0, 0
         for vn in works:

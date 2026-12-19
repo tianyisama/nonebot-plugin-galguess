@@ -264,9 +264,9 @@ def build_company_index(root: Path, fingerprint: str, cache: Path) -> CompanyInd
 
 
 class CompanyCache:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, cache_dir: Path):
         self.root = root.resolve()
-        self.directory = self.root / "cache/companies"
+        self.directory = cache_dir.resolve() / "companies"
         self.index: CompanyIndex | None = None
         self._lock = Lock()
 

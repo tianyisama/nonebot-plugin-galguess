@@ -14,9 +14,10 @@ import httpx
 from nonebot import logger
 from nonebot.adapters import Bot, Event
 from nonebot.drivers import Request
+from nonebot_plugin_localstore import get_plugin_cache_dir, get_plugin_data_dir
 from PIL import Image
 
-from galguess_data.companies import Mode, atomic_json
+from .galguess_data.companies import Mode, atomic_json
 
 
 def button(
@@ -85,23 +86,32 @@ async def put_image(url: str, data: bytes, content_type: str) -> str:
 
 
 class Materials:
-    def __init__(self, root: Path, bot_id: str):
-        self.path = (
-            root / "cache/qq-materials" / f"{hashlib.sha256(bot_id.encode()).hexdigest()}.json"
-        )
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+    def __init__(self, data_dir: Path, cache_dir: Path, bot_id: str):
+        name = f"{hashlib.sha256(bot_id.encode()).hexdigest()}.json"
+        self.path = cache_dir / "qq-materials" / name
+        self.cleanup_path = data_dir / "qq-cleanup" / name
         self.lock = asyncio.Lock()
         self.cached: dict[str, dict] = {}
         self.pending: list[str] = []
         try:
             state = json.loads(self.path.read_text(encoding="utf-8"))
             self.cached = state.get("menus", {})
-            self.pending = state.get("cleanup", [])
         except (OSError, ValueError, TypeError):
             pass
+        # 删除重试队列必须在本地菜单缓存被清理后仍可恢复。
+        if self.cleanup_path.is_file():
+            self.pending = json.loads(self.cleanup_path.read_text(encoding="utf-8"))["cleanup"]
 
-    def save(self) -> None:
-        atomic_json(self.path, {"menus": self.cached, "cleanup": self.pending})
+    def save_menus(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_json(self.path, {"menus": self.cached})
+
+    def save_pending(self) -> None:
+        if self.pending:
+            self.cleanup_path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_json(self.cleanup_path, {"cleanup": self.pending})
+        else:
+            self.cleanup_path.unlink(missing_ok=True)
 
     async def clean(self, bot: Bot) -> None:
         for image_id in tuple(self.pending):
@@ -112,7 +122,7 @@ class Materials:
                 logger.warning(f"猜角色临时素材清理待重试：{type(exc).__name__}")
             else:
                 self.pending.remove(image_id)
-                self.save()
+                self.save_pending()
 
     async def upload(self, bot: Bot, data: bytes, *, menu: bool) -> tuple[str, str, bool]:
         digest = hashlib.sha256(data).hexdigest()
@@ -122,7 +132,8 @@ class Materials:
         if cached:
             self.pending.append(cached["image_id"])
             del self.cached[digest]
-            self.save()
+            self.save_pending()
+            self.save_menus()
             await self.clean(bot)
         with Image.open(io.BytesIO(data)) as image:
             image_format = image.format
@@ -176,9 +187,10 @@ class Materials:
                     time.time() + lifetime,
                 ),
             }
+            self.save_menus()
         else:
             self.pending.append(image_id)
-        self.save()
+            self.save_pending()
         return image_id, url, False
 
     async def send(
@@ -236,17 +248,18 @@ class Materials:
                             break
                         if digest not in keep:
                             self.pending.append(self.cached.pop(digest)["image_id"])
-                    self.save()
+                    self.save_pending()
+                    self.save_menus()
             finally:
                 # 只回收本插件上传的素材；失败记录跨重启保存，避免占满机器人素材配额。
                 await self.clean(bot)
 
 
-_stores: dict[tuple[Path, str], Materials] = {}
+_stores: dict[tuple[Path, Path, str], Materials] = {}
 
 
-def materials(root: Path, bot: Bot) -> Materials:
-    key = root.resolve(), bot.self_id
+def materials(bot: Bot) -> Materials:
+    key = get_plugin_data_dir(), get_plugin_cache_dir(), bot.self_id
     if key not in _stores:
         _stores[key] = Materials(*key)
     return _stores[key]

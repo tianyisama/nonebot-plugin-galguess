@@ -3,8 +3,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Literal
 
-from galguess_data.models import Question
-from galguess_data.text import normalize_name
+from .galguess_data.models import Question
+from .galguess_data.text import normalize_name
 
 
 @dataclass(frozen=True)

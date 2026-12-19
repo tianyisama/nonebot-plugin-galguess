@@ -4,6 +4,7 @@ from contextlib import closing
 from itertools import count
 
 import nonebot
+import nonebot_plugin_localstore as localstore
 import pytest
 from nonebot.adapters.onebot.v11 import (
     ActionFailed,
@@ -18,11 +19,18 @@ from nonebot.internal.matcher import matchers
 from nonebot.message import handle_event
 from PIL import Image
 
-import nonebot_plugin_galguess as plugin
-from galguess_data.models import Character, Work
-from galguess_data.store import Store
+from nonebot_plugin_galguess import runtime as plugin
+from nonebot_plugin_galguess.galguess_data.models import Character, Work
+from nonebot_plugin_galguess.galguess_data.store import Store
 
 _ids = count(1)
+
+
+def test_plugin_inherits_the_adapters_supported_by_alconna():
+    metadata = nonebot.get_plugin("nonebot_plugin_galguess").metadata
+    supported = nonebot.get_plugin("nonebot_plugin_alconna").metadata.supported_adapters
+    assert metadata.supported_adapters and metadata.supported_adapters == supported
+    assert "galguess_data_dir" not in metadata.config.model_fields
 
 
 def event(text, *, user=1, group=123, self_id=10000):
@@ -65,10 +73,11 @@ class Messages(list):
 
 
 @pytest.fixture
-def arena(tmp_path, monkeypatch):
-    store = Store(tmp_path)
+def arena(storage_dirs, monkeypatch):
+    data_dir, _ = storage_dirs
+    store = Store(data_dir)
     store.initialize()
-    image = tmp_path / "images/c1.png"
+    image = data_dir / "images/c1.png"
     Image.effect_noise((100, 120), 50).save(image)
     store.save_work(
         Work("v1", "测试作品", "这是一段作品简介。"),
@@ -78,7 +87,7 @@ def arena(tmp_path, monkeypatch):
         Work("v2", "小众作品", "小众作品简介。"),
         [Character("c2", "小众角色", ("小众角色",), "images/c1.png")],
     )
-    with closing(sqlite3.connect(tmp_path / "catalog.sqlite3")) as catalog:
+    with closing(sqlite3.connect(data_dir / "catalog.sqlite3")) as catalog:
         catalog.executescript("""
             CREATE TABLE vndb_vn (id TEXT, olang TEXT, devstatus TEXT, c_votecount TEXT);
             INSERT INTO vndb_vn VALUES ('v1','ja','0','1500'),('v2','ja','0','700');
@@ -93,7 +102,6 @@ def arena(tmp_path, monkeypatch):
             CREATE TABLE vndb_releases_producers (id TEXT,pid TEXT,developer TEXT,publisher TEXT);
             INSERT INTO vndb_releases_producers VALUES ('r1','p1','t','t'),('r2','p2','t','t');
         """)
-    monkeypatch.setattr(plugin.config, "galguess_data_dir", tmp_path)
     monkeypatch.setattr(plugin.config, "galguess_timeout", 2)
     monkeypatch.setattr(plugin.config, "galguess_send_timeout", 0.5)
     monkeypatch.setattr(plugin.config, "galguess_selection_timeout", 0.2)
@@ -114,8 +122,8 @@ def arena(tmp_path, monkeypatch):
         return {"message_id": len(sent), "forward_id": "test-forward"}
 
     monkeypatch.setattr(Bot, "call_api", fake_call_api)
-    first = tmp_path / "menu-first.png"
-    second = tmp_path / "menu-second.png"
+    first = data_dir / "menu-first.png"
+    second = data_dir / "menu-second.png"
     Image.new("RGB", (10, 10), "blue").save(first)
     Image.new("RGB", (10, 10), "green").save(second)
     monkeypatch.setattr(
@@ -266,7 +274,11 @@ async def test_first_image_failure_still_reveals_and_releases_lock(arena, monkey
 
 async def test_empty_bank_responds_without_session(arena, tmp_path, monkeypatch):
     bot, sent, _ = arena
-    monkeypatch.setattr(plugin.config, "galguess_data_dir", tmp_path / "missing")
+    monkeypatch.setitem(
+        localstore.plugin_config.localstore_plugin_data_dir,
+        "nonebot_plugin_galguess",
+        tmp_path / "missing",
+    )
     await handle_event(bot, event("/猜角色"))
     assert "题库尚未就绪" in str(sent[-1][1])
     assert not plugin._active_sessions
@@ -316,14 +328,18 @@ async def test_direct_company_commands(arena, command):
     assert "角色：朝武芳乃" in str(reveal_contents(sent))
 
 
-async def test_menu_combines_two_images_in_one_message_and_only_starter_can_select(arena):
+async def test_menu_combines_two_images_in_one_message_and_only_starter_can_select(
+    arena, storage_dirs
+):
     bot, sent, _ = arena
     before = len(matchers[0])
     task = asyncio.create_task(handle_event(bot, event("/猜角色")))
     await sent.until(lambda: len(sent) == 1)
     pictures = sent[0][1]["image"]
     assert len(pictures) == 2
-    root = plugin.config.galguess_data_dir
+    root, cache_dir = storage_dirs
+    assert (cache_dir / "companies/companies.json").is_file()
+    assert not (root / "cache").exists()
     assert (
         pictures[0].data["file"]
         == MessageSegment.image((root / "menu-first.png").read_bytes()).data["file"]
